@@ -3,10 +3,9 @@ export * as OpenAISubscriptionModels from "./openai-subscription-models.js"
 import { Event } from "@opencode/schema/config"
 import { Effect, Stream } from "effect"
 import { Bus } from "../../bus.js"
-import { Config } from "../../config.js"
-import { Flag } from "../../flag.js"
 import { Provider } from "../../provider.js"
 import { ModelsDev } from "../../models-dev.js"
+import { readCatalog } from "../models-dev.js"
 
 // Temporary stopgap, OpenAI-only, until opencode moves to the official v2 models.dev API. The Codex and Sign in with
 // ChatGPT sign-ins can use only some OpenAI models, and models.dev lists them as the hidden `openai-codex` and
@@ -22,13 +21,8 @@ export const track = Effect.fnUntraced(function* (
   list: "openai-codex" | "openai-chatgpt",
   reload: Effect.Effect<void>,
 ) {
-  const modelsDev = yield* ModelsDev.Service
   const bus = yield* Bus.Service
-  const config = yield* Config.Service
-  const flags = yield* Flag.Service
-  // Same catalog view as the models.dev plugin, so both read one cached copy.
-  const read = config.entries().pipe(
-    Effect.flatMap((entries) => modelsDev.get(flags.resolve(entries).recommended_api.enabled)),
+  const read = readCatalog.pipe(
     Effect.map((data) => {
       const ids = data.find((provider) => provider.info.id === Provider.ID.openai)?.subscriptions?.[list]
       // An empty list is treated as missing, so a bad catalog edit can't hide every model.

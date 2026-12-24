@@ -17,6 +17,7 @@ import { ModelsDevPlugin } from "@opencode/core/plugin/models-dev"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHost } from "@opencode/core/plugin/host"
 import { ProviderPlugins } from "@opencode/core/plugin/provider"
+import { OpenAISubscriptionModels } from "@opencode/core/plugin/provider/openai-subscription-models"
 import { Provider } from "@opencode/core/provider"
 import { AbsolutePath } from "@opencode/core/schema"
 import { withEnv } from "../fixture/env"
@@ -128,6 +129,24 @@ const richSnapshot = (name = "Acme") => {
 }
 
 describe("ModelsDevPlugin", () => {
+  isolated.effect("shares the configured catalog with OpenAI subscriptions when model speeds are on", () =>
+    Effect.gen(function* () {
+      const source = yield* ModelsDev.Service
+      const location = yield* owner.pipe(Effect.provideService(Flag.Overrides, "-recommended_api,model_speeds"))
+      const views = new Set<readonly ModelsDev.Snapshot[]>()
+      const catalog = ModelsDev.Service.of({
+        ...source,
+        get: (...args) => source.get(...args).pipe(Effect.tap((view) => Effect.sync(() => views.add(view)))),
+      })
+      yield* Effect.gen(function* () {
+        yield* ModelsDevPlugin.effect(location.host)
+        yield* OpenAISubscriptionModels.track("openai-codex", Effect.void)
+      }).pipe(Effect.provideService(ModelsDev.Service, catalog), Effect.provideContext(location.context))
+      expect(views.size).toBe(1)
+      expect(views.has(yield* source.get(false, true))).toBe(true)
+    }).pipe(Effect.provide(models(path.join(import.meta.dir, "fixtures", "models-dev.json")))),
+  )
+
   for (const enabled of [true, false]) {
     isolated.effect(`uses the ${enabled ? "recommended" : "first"} API and its variants`, () =>
       Effect.gen(function* () {

@@ -4,7 +4,6 @@ import { Integration } from "@opencode/schema/integration"
 import { Provider } from "@opencode/schema/provider"
 import { Effect, Stream } from "effect"
 import { Bus } from "../bus.js"
-import { Config } from "../config.js"
 import { Flag } from "../flag.js"
 import { Model } from "../model.js"
 import { ModelsDev } from "../models-dev.js"
@@ -33,20 +32,21 @@ const BEDROCK_PROFILE_ONLY_IDS = [
   "writer.palmyra-x5-v1:0",
 ]
 
+// Both flags select a normalized snapshot. Subscription readers must use the same
+// view and resolve the flags again when the Location's configuration changes.
+export const readCatalog = Effect.gen(function* () {
+  const modelsDev = yield* ModelsDev.Service
+  const flags = yield* Flag.all
+  return yield* modelsDev.get(flags.recommended_api.enabled, flags.model_speeds.enabled)
+})
+
 export const ModelsDevPlugin = define({
   id: "opencode.models.dev",
   effect: Effect.fn(function* (ctx) {
-    const modelsDev = yield* ModelsDev.Service
     const bus = yield* Bus.Service
-    const config = yield* Config.Service
-    const flags = yield* Flag.Service
-    const get = Effect.flatMap(config.entries(), (entries) => {
-      const resolved = flags.resolve(entries)
-      return modelsDev.get(resolved.recommended_api.enabled, resolved.model_speeds.enabled)
-    })
     // Filtering and definition indexes are shared across Locations. Only Model materialization
     // makes mutable copies, after provider configuration and access have been resolved.
-    const loaded = { data: snapshots(yield* get) }
+    const loaded = { data: snapshots(yield* readCatalog) }
     yield* ctx.integration.transform((integrations) => {
       for (const provider of loaded.data) {
         if (provider.environment.length === 0) continue
@@ -81,13 +81,13 @@ export const ModelsDevPlugin = define({
       return ctx.integration.reload().pipe(Effect.andThen(ctx.provider.reload()))
     }
     yield* bus.subscribe([ModelsDev.Event.Refreshed, Event.Updated]).pipe(
-      Stream.runForEach(() => get.pipe(Effect.flatMap(apply))),
+      Stream.runForEach(() => readCatalog.pipe(Effect.flatMap(apply))),
       Effect.forkScoped({ startImmediately: true }),
     )
     // A refresh that landed between the initial read and the subscription above published
     // Refreshed to nobody here. On a cold cache that read served the bundled snapshot, so
     // re-read now instead of waiting for the next TTL refresh.
-    yield* get.pipe(Effect.flatMap(apply))
+    yield* readCatalog.pipe(Effect.flatMap(apply))
   }),
 })
 
